@@ -26,6 +26,8 @@ Configuration can be done using the GeoServer administrator GUI. The MapML confi
 
 ![](images/mapml_config_ui.png)
 
+Next to each setting that corresponds to a `FORMAT_OPTIONS` parameter of the MapML HTML preview (`format=text/html; subtype=mapml`), the panel shows that parameter with the currently selected value, e.g. `mapmlviewer:leaflet`, updated as you change the setting, so that you can use it in your own requests. The values of a new layer or layer group (and those of an existing one that has none yet) start as the defaults set in the global [MapML Settings](#mapml-settings), and are stored with the layer or layer group when it is saved.
+
 *Attributes to <feature caption> mapping* section allows to define a template so that feature caption can include attribute values. Double clicking on one entry of the List of Attributes, will append an *${attribute}* placeholder at the end of the Feature Caption Template String text area.
 
 For example, for the State layer, you can define a template showing the State Name and the number of persons, by following these steps:
@@ -52,11 +54,11 @@ MapML supports 4 built-in TiledCRS:
 - MapML:CBMTILE (or EPSG:3978)
 - MapML:APSTILE (or EPSG:5936)
 
-In addition, it is possible to configure custom TiledCRS based on the available WMTS GridSets. A new MapML TCRS Settings menu is available in the GeoServer UI on the Server > MapML TCRS Settings section:
+In addition, it is possible to configure custom TiledCRS based on the available WMTS GridSets. The MapML Settings menu, available in the GeoServer UI in the Server > MapML Settings section (see [MapML Settings](#mapml-settings)), provides a selector containing available GridSets:
 
 ![](images/mapml_tcrs_menu.png)
 
-It provides a selector containing available GridSets. Administrator can select GridSets from the left list that will be converted to TiledCRSs.
+Administrator can select GridSets from the left list that will be converted to TiledCRSs.
 
 ![](images/mapml_tcrs_selector.png)
 
@@ -68,6 +70,26 @@ Notes:
 For example, the UTM14WGS84Quad specified in the above selector has the following definition, which only contains numeric level names.
 
 ![](images/mapml_utm_gridset.png)
+
+# MapML Settings
+
+The Server > MapML Settings page (formerly *MapML TCRS Settings*) contains the global MapML settings: the selection of GridSets to be used as TiledCRSs (see [TiledCRS](#tiledcrs)), and the defaults of the MapML HTML preview `FORMAT_OPTIONS` parameters:
+
+| Setting | `FORMAT_OPTIONS` parameter | Values (default first) |
+| --- | --- | --- |
+| MapML Viewer Default | `mapmlviewer` | `leaflet`, `openlayers`, `maplibre` |
+| Content | `mapmlcontent` | `remote`, `inline` |
+| Use Tiles | `mapmlusetiles` | `false`, `true` |
+| Use Features | `mapmlusefeatures` | `false`, `true` |
+| Show `<map-extent>` in layer control | `mapmlusemultiextents` | `false`, `true` |
+
+The global defaults are used:
+
+- as the initial values of the MapML settings of new layers and layer groups (and of existing ones that have none yet), which are stored with the layer or layer group when it is saved;
+- by MapML HTML preview requests for more than one layer or layer group (more than one name in `LAYERS`), whose values the request doesn't give;
+- by MapML HTML preview requests for a single layer or layer group which has no stored value.
+
+When a MapML HTML preview request (`format=text/html; subtype=mapml`) doesn't give a value for one of the above parameters, or gives an invalid one, the value used is that of the requested layer or layer group, else the global default, else the built-in default. Requests for the `text/mapml` format are not affected: for them, the `mapmlusetiles`, `mapmlusefeatures` and `mapmlusemultiextents` parameters default to `false`, as before, and the MapML HTML preview document always passes them explicitly in the `text/mapml` URL it refers to.
 
 # Global Settings
 
@@ -84,6 +106,55 @@ Like any WMS layer or layer group available from GeoServer, a comma-separated li
 ![](images/mapml_preview_multiple_styles_menu.png)
 
 Note that in order to ensure that the default layer style is properly available to the preview map's option list, make sure that the style is moved to the `Available Styles` list in the `Publishing` tab of the Layer Configuration page. If the style is set to `Default` but not explicitly made `Available`, the style will not be available to MapML. Similarly but a with a slight variation in requirement, for Layer Groups, the 'default' layer group style must be copied and given a name matching `default-style-` plus the layer group name.
+
+## MapML Viewer
+
+The MapML HTML preview page uses one of the [MapML.js](https://github.com/Maps4HTML/MapML.js) implementations of the `<mapml-viewer>` element, which GeoServer serves from `/geoserver/mapml/viewer/widget/`:
+
+| `FORMAT_OPTIONS` value | Implementation | Script |
+| --- | --- | --- |
+| `mapmlviewer:leaflet` (default) | MapML.js, rendered with Leaflet | `viewer/widget/mapml.js` |
+| `mapmlviewer:openlayers` | MapML-OpenLayers, rendered with OpenLayers | `viewer/widget/mapml-openlayers/mapml.js` |
+| `mapmlviewer:maplibre` | MapML-MapLibre, rendered with MapLibre GL JS | `viewer/widget/mapml-maplibre/mapml.js` |
+
+The radio button selects the value used by the layer or layer group preview link on the Layer Preview page, and by MapML HTML preview requests for the layer or layer group which don't give it. For example:
+
+    http://localhost:8080/geoserver/topp/wms?service=WMS&version=1.1.0&request=GetMap&layers=topp:states&bbox=-124.73142200000001,24.955967,-66.969849,49.371735&width=768&height=330&srs=MapML:WGS84&styles=&format=text/html;%20subtype=mapml&format_options=mapmlviewer:openlayers
+
+## Content
+
+The `<map-layer>` element of the MapML HTML preview page can either refer to the layer's MapML (`text/mapml`) document, which the viewer then fetches (`mapmlcontent:remote`, the default), or contain that MapML content itself (`mapmlcontent:inline`):
+
+```html
+<!-- mapmlcontent:remote -->
+<map-layer label="USA Population" src="http://localhost:8080/geoserver/wms?...&amp;FORMAT=text%2Fmapml&amp;..." checked></map-layer>
+
+<!-- mapmlcontent:inline -->
+<map-layer label="USA Population" checked>
+  <map-title>USA Population</map-title>
+  <map-link rel="self style" title="population" href="..."></map-link>
+  <map-extent units="OSMTILE" label="USA Population" checked="checked">
+    <map-input name="z" type="zoom" min="0" max="21"></map-input>
+    ...
+  </map-extent>
+</map-layer>
+```
+
+The inline content is the same as that of the `text/mapml` document, written for the HTML parser: every element has an end tag, and the document's `<map-base>` and `charset` / `http-equiv` `<map-meta>` elements, which don't apply to a `<map-layer>`, are left out. Selecting another style or projection in the viewer loads the `text/mapml` document it refers to. Inline content is also available for WFS GetFeature requests with `outputFormat=text/html; subtype=mapml`, whose features are then part of the HTML page.
+
+## Layers in different languages
+
+A layer or layer group whose name ends in a hyphen and a BCP 47 language tag, `language[-Script][-REGION]` (e.g. `roads-fr`, `roads-fr-CA`, `roads-zh-Hant`, `roads-es-419`), has as its alternates the layers and layer groups of the same workspace (global layer groups for a global layer group) that are named the same but for their language tag. When the WMS MapML HTML preview is requested for such a layer, by itself, and it has alternates that are enabled and advertised, the page gives its `<map-layer>` that language, and adds a `<map-layer>` for each alternate, with that alternate's language:
+
+```html
+<map-layer label="Routes" src="http://localhost:8080/geoserver/wms?LAYERS=roads-fr&amp;..." srclang="fr" checked></map-layer>
+<map-layer label="Roads" src="http://localhost:8080/geoserver/wms?LAYERS=topp%3Aroads-en&amp;..." srclang="en" checked></map-layer>
+<map-layer label="Routes (Canada)" src="http://localhost:8080/geoserver/wms?LAYERS=topp%3Aroads-fr-CA&amp;..." srclang="fr-CA" checked></map-layer>
+```
+
+The viewer then shows only the layer in the language that best suits the browser's. The alternates' `<map-layer>` elements always refer to their `text/mapml` documents, whatever the `mapmlcontent` option; an inline layer gives its language with `lang`. The alternates are requested with their own default style, and with the request's `CQL_FILTER` and `FORMAT_OPTIONS`, so their attributes should have the same names as the layer's if the request filters its features.
+
+A layer without a language tag, e.g. `roads`, is no alternate and has none. A name that ends in something that only looks like a language tag (e.g. `roads-big`, as `big` is an ISO 639-3 language code) is taken to be in that language, when the workspace has other layers so named. Of the ways a name can split into a base name and a language tag, the shortest base name with alternates is used: `roads-fr-CA` is `roads` in `fr-CA` if there is `roads-en`.
 
 ## License Info
 
@@ -271,11 +342,22 @@ If the SRS or CRS is not one of the above, the GetMap request will fail with an 
 
 ## MapML Output Format
 
-The output image format for the MapML resource should be specified using the format_options parameter with a key called `mapml-wms-format`. If provided, the provided mime type must be a valid WMS format specifier. If not provided, it defaults to `image/png`.
+The image format that the MapML document asks for, in the `format` parameter of its image and tile links, can be specified using the FORMAT_OPTIONS parameter with a key called `mapml-wms-format`. The value must be a valid WMS (or, for tiles, cached tile layer) format, such as `image/png` or `image/jpeg`. It is not checked when the MapML document is generated, so an invalid value only causes the image requests to fail. The key must have a value: a bare `mapml-wms-format` is read as `mapml-wms-format:true`, and an empty `mapml-wms-format:` as an empty format.
 
 Example:
 
     http://localhost:8080/geoserver/tiger/wms?service=WMS&version=1.1.0&request=GetMap&layers=tiger:giant_polygon&bbox=-180.0,-90.0,180.0,90.0&width=768&height=384&srs=EPSG:4326&styles=&format=text/mapml&format_options=mapml-wms-format:image/jpeg
+
+When given, `mapml-wms-format` applies to every layer in the `LAYERS` list. When it isn't given, the format is taken from the "Default Mime Type" setting of the layer or layer group's MapML settings, which offers the PNG and JPEG formats allowed by the WMS (or, with "Use Tiles" checked, those of the cached tile layer):
+
+- for a single layer or layer group, its own default mime type is used;
+- for more than one layer or layer group with `mapmlusemultiextents:true`, the default mime type of the *first* layer or layer group in `LAYERS` is used for every `<map-extent>`;
+- for more than one layer or layer group with `mapmlusemultiextents:false`, `image/png` is used;
+- if no default mime type is stored, `image/png` is used.
+
+The format used is written as `mapml-wms-format` in the document's self, style and alternate links, so it is kept when the style or projection is changed in the viewer.
+
+Note that `image/jpeg` has no transparency. With `mapmlusemultiextents:true`, each `<map-extent>` is drawn as a separate image, so if the first layer's default mime type is `image/jpeg`, the images of later layers cover those of earlier ones. Use `mapml-wms-format:image/png` in such requests.
 
 # MapML Visualization
 
@@ -298,7 +380,7 @@ MapML visualization is supported by the MapML.js project. The MapML viewer is bu
     <meta charset="utf-8" >
     <title>MapML Test Map</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <script type="module" src="http://localhost:8080/geoserver/mapml/viewer/widget/mapml-viewer.js"></script>
+    <script type="module" src="http://localhost:8080/geoserver/mapml/viewer/widget/mapml.js"></script>
     <style>
       html, body { height: 100%; }
       * { margin: 0; padding: 0; }
@@ -314,9 +396,9 @@ MapML visualization is supported by the MapML.js project. The MapML viewer is bu
 </html>
 ```
 
-In the above example, the place-holders `topp:states`, `localhost:8080`, `osmtile`, and `population` would need to be replaced with the appropriate values, and/or the `style` parameter could be removed entirely from the URL if not needed. You may also like to "View Source" on the preview page to see what the markup looks like for any layer. This code can be copied and pasted without harm, and you should try it and see what works and what the limitations are. For further information about MapML, and the Maps for HTML Community Group, please visit <http://maps4html.org>.
+To use the OpenLayers or MapLibre implementation instead, load `viewer/widget/mapml-openlayers/mapml.js` or `viewer/widget/mapml-maplibre/mapml.js` (see [MapML Viewer](#mapml-viewer)). In the above example, the place-holders `topp:states`, `localhost:8080`, `osmtile`, and `population` would need to be replaced with the appropriate values, and/or the `style` parameter could be removed entirely from the URL if not needed. You may also like to "View Source" on the preview page to see what the markup looks like for any layer. This code can be copied and pasted without harm, and you should try it and see what works and what the limitations are. For further information about MapML, and the Maps for HTML Community Group, please visit <http://maps4html.org>.
 
-In addition the MapML viewer is also available as output of a WFS GetFeature request. Select the `text/html; subtype=mapml` from the dropdown as shown below:
+In addition the MapML viewer is also available as output of a WFS GetFeature request. Select the `text/html; subtype=mapml` from the dropdown as shown below. The `mapmlviewer` and `mapmlcontent` `FORMAT_OPTIONS` parameters apply to it too, with the same defaults as for the layer's WMS preview:
 
 ![](images/mapml_wfs_format_dropdown.png)
 

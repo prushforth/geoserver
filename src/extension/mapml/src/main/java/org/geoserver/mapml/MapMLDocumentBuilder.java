@@ -182,6 +182,7 @@ public class MapMLDocumentBuilder {
     private Boolean isMultiExtent = MapMLConstants.MAPML_MULTILAYER_AS_MULTIEXTENT_DEFAULT;
     private Boolean useFeatures = MAPML_CREATE_FEATURE_LINKS_DEFAULT;
     private Boolean useTiles = MapMLConstants.MAPML_USE_TILES_REP_DEFAULT;
+    private final MapMLHTMLOptions htmlOptions;
     private MapMLMapTemplate mapMLMapTemplate = new MapMLMapTemplate();
     private boolean forceYX = false;
 
@@ -193,13 +194,33 @@ public class MapMLDocumentBuilder {
      * @param request HttpServletRequest object
      */
     public MapMLDocumentBuilder(WMSMapContent mapContent, WMS wms, HttpServletRequest request) {
+        this(mapContent, wms, request, null);
+    }
+
+    /**
+     * Constructor for the HTML document (text/html; subtype=mapml)
+     *
+     * @param mapContent WMSMapContent object
+     * @param wms WMS object
+     * @param request HttpServletRequest object
+     * @param htmlOptions the resolved HTML document options, null for a MapML document
+     */
+    public MapMLDocumentBuilder(
+            WMSMapContent mapContent, WMS wms, HttpServletRequest request, MapMLHTMLOptions htmlOptions) {
         this.wms = wms;
         this.request = request;
         this.mapContent = mapContent;
+        this.htmlOptions = htmlOptions;
         GetMapRequest getMapRequest = mapContent.getRequest();
-        this.useFeatures = useFeatures(getMapRequest);
-        this.useTiles = useTiles(getMapRequest);
-        isMultiExtent = Boolean.TRUE.equals(getMultiExtent(mapContent.getRequest()));
+        if (htmlOptions != null) {
+            this.useFeatures = htmlOptions.isUseFeatures();
+            this.useTiles = htmlOptions.isUseTiles();
+            isMultiExtent = htmlOptions.isUseMultiExtents();
+        } else {
+            this.useFeatures = useFeatures(getMapRequest);
+            this.useTiles = useTiles(getMapRequest);
+            isMultiExtent = Boolean.TRUE.equals(getMultiExtent(mapContent.getRequest()));
+        }
         String rawLayersCommaDL = getMapRequest.getRawKvp().get("layers");
         this.layers = toRawLayers(rawLayersCommaDL);
         this.stylesCommaDelimited = getMapRequest.getRawKvp().get("styles") != null
@@ -217,9 +238,10 @@ public class MapMLDocumentBuilder {
         this.width = getMapRequest.getWidth();
         this.bbox = toCommaDelimitedBbox(getMapRequest.getBbox());
         this.projectedBox = new ReferencedEnvelope(getMapRequest.getBbox(), getMapRequest.getCrs());
+        // the HTML document's remote MapML is requested with transparent=true by default, so its inline MapML is too
         this.transparent = Optional.ofNullable(
                 getMapRequest.getRawKvp().get("transparent") == null
-                        ? null
+                        ? (htmlOptions != null ? Boolean.TRUE : null)
                         : Boolean.valueOf(getMapRequest.getRawKvp().get("transparent")));
         this.format = getFormat(getMapRequest);
         this.layersCommaDelimited = layers.stream()
@@ -2111,11 +2133,23 @@ public class MapMLDocumentBuilder {
     }
 
     /**
-     * Get the MapML HTML document
+     * Get the MapML HTML document, its map-layer referring to the MapML document
      *
      * @return String
      */
     public String getMapMLHTMLDocument() {
+        return getMapMLHTMLDocument(null, false);
+    }
+
+    /**
+     * Get the MapML HTML document, its map-layer referring to the MapML document, or containing it if the HTML options
+     * say so
+     *
+     * @param encoder the encoder of inline MapML, only needed for inline content
+     * @param prettyPrint whether to pretty print the inline MapML
+     * @return String
+     */
+    public String getMapMLHTMLDocument(MapMLEncoder encoder, boolean prettyPrint) {
         initialize();
         String layerLabel = "";
         String layer = "";
@@ -2181,7 +2215,7 @@ public class MapMLDocumentBuilder {
         // parameter 'height', 'height' for formal parameter 'width'. Either add clarifying `/* paramName= */` comments,
         // or swap the arguments if that is what was intended
         @SuppressWarnings("ArgumentSelectionDefectChecker")
-        MapMLHTMLOutput htmlOutput = new MapMLHTMLOutput.HTMLOutputBuilder()
+        MapMLHTMLOutput.HTMLOutputBuilder htmlOutputBuilder = new MapMLHTMLOutput.HTMLOutputBuilder()
                 .setSourceUrL(buildGetMap(
                         layer,
                         projectedBbox,
@@ -2200,9 +2234,55 @@ public class MapMLDocumentBuilder {
                 .setRequest(request)
                 .setProjectedBbox(projectedBbox)
                 .setLayerLabel(layerLabel)
-                .setTemplateHeader(String.join("\n", headerContent))
-                .build();
-        return htmlOutput.toHTML();
+                .setTemplateHeader(String.join("\n", headerContent));
+        MapMLLanguageAlternates.Languages languages = getLanguages();
+        String lang = null;
+        if (languages != null) {
+            lang = languages.lang();
+            htmlOutputBuilder.setLang(lang);
+            for (MapMLLanguageAlternates.Alternate alternate : languages.alternates()) {
+                PublishedInfo published = alternate.published();
+                // the alternate's own default style, as the current layer's may not exist for it
+                @SuppressWarnings("ArgumentSelectionDefectChecker")
+                String src = buildGetMap(
+                        published.prefixedName(),
+                        projectedBbox,
+                        width,
+                        height,
+                        escapeHtml4(proj),
+                        "",
+                        format,
+                        transparent,
+                        cqlFilter,
+                        useTiles,
+                        useFeatures);
+                htmlOutputBuilder.addAlternateLayer(new MapMLHTMLOutput.AlternateLayer(
+                        getLabel(published, published.getName(), request), src, alternate.lang()));
+            }
+        }
+        if (htmlOptions != null) {
+            htmlOutputBuilder.setViewer(htmlOptions.getViewer());
+            if (htmlOptions.isInline()) {
+                prepareDocument();
+                htmlOutputBuilder.setInlineLayer(
+                        encoder.encodeAsLayer(mapml, MapMLHTMLOutput.layerAttributes(layerLabel, lang), prettyPrint));
+            }
+        }
+        return htmlOutputBuilder.build().toHTML();
+    }
+
+    /**
+     * Get the language of the requested layer or layer group, and its alternates in other languages, if it is a single
+     * one whose name ends in a language tag, e.g. roads-fr
+     *
+     * @return the languages, or null
+     */
+    private MapMLLanguageAlternates.Languages getLanguages() {
+        String requested = mapContent.getRequest().getRawKvp().get("layers");
+        if (requested == null || requested.isBlank() || requested.contains(",")) return null;
+        PublishedInfo published = wms.getLayerByName(requested.trim());
+        if (published == null) published = wms.getLayerGroupByName(requested.trim());
+        return published == null ? null : MapMLLanguageAlternates.find(wms.getCatalog(), published);
     }
 
     /**
