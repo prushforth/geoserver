@@ -1,0 +1,25 @@
+1. Summary: MapML: MapML:WGS84 can be built latitude-first, so vector layers are drawn with axes swapped
+
+Description:
+GetMap with CRS=MapML:WGS84 (WMS 1.3.0) or SRS=MapML:WGS84 (1.1.1) and a longitude-first BBOX (-180,-90,180,90) draws vector layers, e.g. ne:countries and topp:states, with the axes swapped. The same request with CRS:84 draws them correctly. Raster layers are drawn in place. GeoServer's own MapML documents ask for MapML:WGS84 images with bbox={xmin},{ymin},{xmax},{ymax} from longitude/latitude inputs, so MapML clients get misplaced maps.
+
+MapML:WGS84 is defined from urn:ogc:def:crs:OGC:1.3:CRS84. But TiledCRSFactory rebuilds it from the code http://www.opengis.net/gml/srs/epsg.xml#4326, and the axis order of that code depends on global referencing hints (FORCE_AXIS_ORDER_HONORING). On the affected server, CRS.decode("MapML:WGS84") came out latitude-first. TiledCRSFactoryTest sets FORCE_AXIS_ORDER_HONORING=http, which hides the dependency, so the tests pass.
+
+Fix: build the MapML CRSs longitude/easting first explicitly (CRS.decode(code, true)), whatever the hints. This matches how tiled-CRS bounds and origins are defined. Added a test that runs without the hint.
+
+2. Summary: MapML: features in MapML:WGS84 report projection MapML:EPSG:4326 instead of WGS84
+
+Description:
+GetMap with CRS=MapML:WGS84&FORMAT=text/mapml&FORMAT_OPTIONS=mapmlfeatures:true returns <map-meta name="projection" content="MapML:EPSG:4326">. In OSMTILE the same request reports OSMTILE, so here it should be WGS84. MapMLFeatureUtil.deduceProjectionAndExtent looks the tiled CRS up by CRS.toSRS(crs), which returns the EPSG alias (EPSG:4326), and no tiled CRS is registered under that code. Coordinates and extent are correct (longitude first).
+
+Fix: look the tiled CRS up by the MapML name of the CRS first. Added a test.
+
+3. Summary (optional, WFS core): WFS GetFeature fails with 400 when the BBOX extends past ±90° latitude
+
+Description:
+GetFeature on sf:roads (native CRS is projected) with BBOX=-180,-100,180,100,<crs> returns 400 "Latitude 90°S is too close to a pole". The <crs> can be MapML:WGS84, CRS:84 or EPSG:4326. The BBOX is reprojected to the native CRS without first being clamped to the valid latitude range. Map clients at low zoom routinely send such boxes. WMS handles the same boxes.
+
+4. Summary (optional, MapML WFS): WFS MapML output without srsName reports projection EPSG:3857 instead of OSMTILE
+
+Description:
+sf:roads has default CRS MapML:OSMTILE. GetFeature&outputFormat=MAPML without srsName returns <map-meta name="projection" content="EPSG:3857">. With srsName=MapML:OSMTILE it returns OSMTILE. This is the same lookup problem as #2, on the default-CRS path.
